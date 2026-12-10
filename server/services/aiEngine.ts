@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { haversineMeters, isValidCoordinates } from './geohash.js';
+import { hasConfiguredLLMs, runLLMVisionJSON } from './llmRouter.js';
 
 export interface CampusZone {
   name: string;
@@ -432,7 +433,7 @@ export function computeMatchScore(lost: ReportLike, found: ReportLike): MatchSco
     distance_meters: distMeters,
     explanation,
     summary_reason: summaryReason,
-    scoring_mode: process.env.GEMINI_API_KEY ? 'neural' : 'engine',
+    scoring_mode: process.env.GEMINI_API_KEY || hasConfiguredLLMs() ? 'neural' : 'engine',
   };
 }
 
@@ -449,41 +450,65 @@ export async function analyzeItemImage(
   originalName = '',
   hintText = ''
 ): Promise<VisionAnalysisResult> {
-  // If GEMINI_API_KEY is available and file exists, run Gemini multimodal vision
-  if (process.env.GEMINI_API_KEY && filePath && fs.existsSync(filePath)) {
+  // Try fast multimodal Vision LLM (OpenRouter Gemini Flash Lite -> GPT-4o-mini) when image file exists
+  if (filePath && fs.existsSync(filePath)) {
     try {
       const imgBytes = fs.readFileSync(filePath).toString('base64');
       const ext = filePath.toLowerCase();
       const mimeType = ext.endsWith('.png') ? 'image/png' : ext.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  {
-                    text: `Analyze this lost/found item image. Return strict JSON with keys: suggestedTitle (short 2-4 words), suggestedCategory (one of: ${ITEM_CATEGORIES.join(', ')}), detectedColor, detectedMaterial, visualTags (array of 4-6 concise lowercase strings), summary (one crisp sentence). Context hint: ${hintText}`,
-                  },
-                  { inline_data: { mime_type: mimeType, data: imgBytes } },
-                ],
-              },
-            ],
-            generationConfig: { responseMimeType: 'application/json' },
-          }),
-        }
-      );
-      if (resp.ok) {
-        const data = (await resp.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      const visionPrompt = `Analyze this lost/found item image. Return ONLY valid JSON with keys: suggestedTitle (short 2-4 words), suggestedCategory (must be one of: ${ITEM_CATEGORIES.join(', ')}), detectedColor, detectedMaterial, visualTags (array of 4-6 concise lowercase strings), summary (one crisp factual sentence). Context hint: ${hintText || 'none'}`;
+
+      const llmVision = await runLLMVisionJSON<VisionAnalysisResult>({
+        prompt: visionPrompt,
+        imageBase64: imgBytes,
+        mimeType,
+      });
+
+      if (llmVision?.suggestedTitle && llmVision?.suggestedCategory) {
+        return {
+          suggestedTitle: String(llmVision.suggestedTitle),
+          suggestedCategory: ITEM_CATEGORIES.includes(llmVision.suggestedCategory as (typeof ITEM_CATEGORIES)[number])
+            ? llmVision.suggestedCategory
+            : 'Accessories',
+          detectedColor: String(llmVision.detectedColor || 'Black'),
+          detectedMaterial: String(llmVision.detectedMaterial || 'Matte finish'),
+          visualTags: Array.isArray(llmVision.visualTags)
+            ? llmVision.visualTags.map((t) => String(t).toLowerCase()).slice(0, 8)
+            : [],
+          summary: String(llmVision.summary || 'Item visually analyzed.'),
         };
-        const raw = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (raw) {
-          const parsed = JSON.parse(raw) as VisionAnalysisResult;
-          if (parsed.suggestedTitle && parsed.suggestedCategory) {
-            return parsed;
+      }
+
+      // Secondary native Gemini Vision fallback if GEMINI_API_KEY is configured
+      if (process.env.GEMINI_API_KEY) {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    { text: visionPrompt },
+                    { inline_data: { mime_type: mimeType, data: imgBytes } },
+                  ],
+                },
+              ],
+              generationConfig: { responseMimeType: 'application/json' },
+            }),
+          }
+        );
+        if (resp.ok) {
+          const data = (await resp.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const raw = data.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (raw) {
+            const parsed = JSON.parse(raw) as VisionAnalysisResult;
+            if (parsed.suggestedTitle && parsed.suggestedCategory) {
+              return parsed;
+            }
           }
         }
       }

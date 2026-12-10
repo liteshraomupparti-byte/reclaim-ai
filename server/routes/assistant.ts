@@ -84,6 +84,13 @@ router.post('/message', requireAuth, upload.single('image'), async (req: AuthReq
       ).run(convoId, u.id, title, now, now);
     }
 
+    const priorTurns = history
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({
+        role: m.role as 'user' | 'assistant',
+        content: String(m.content || ''),
+      }));
+
     const userMsg = {
       id: `m_${Date.now()}_u`,
       role: 'user',
@@ -96,8 +103,10 @@ router.post('/message', requireAuth, upload.single('image'), async (req: AuthReq
     const agentReply = await processAssistantTurn({
       user: u,
       message: message || 'Analyze uploaded image',
+      history: priorTurns,
       uploadedFilePath: file ? file.path : null,
       uploadedFileName: file?.originalname,
+      uploadedImageUrl: file ? `/uploads/${file.filename}` : null,
       confirmAction,
     });
 
