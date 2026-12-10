@@ -23,8 +23,32 @@ export interface AuthRequest extends Request {
   user?: AuthUser;
 }
 
-export function signToken(userId: string, role: string): string {
-  return jwt.sign({ sub: userId, role }, JWT_SECRET, { expiresIn: '7d' });
+interface SessionTokenPayload {
+  sub?: string;
+  role?: string;
+  email?: string;
+  name?: string;
+  campus?: string;
+  avatar_url?: string | null;
+}
+
+export function signToken(
+  userId: string,
+  role: string,
+  profile?: { email?: string; name?: string; campus?: string; avatar_url?: string | null }
+): string {
+  return jwt.sign(
+    {
+      sub: userId,
+      role,
+      ...(profile?.email ? { email: profile.email } : {}),
+      ...(profile?.name ? { name: profile.name } : {}),
+      ...(profile?.campus ? { campus: profile.campus } : {}),
+      ...(profile?.avatar_url ? { avatar_url: profile.avatar_url } : {}),
+    },
+    JWT_SECRET,
+    { expiresIn: '7d' }
+  );
 }
 
 export function setAuthCookie(req: Request, res: Response, token: string): void {
@@ -64,6 +88,48 @@ function getUserById(userId: string): AuthUser | undefined {
   return row;
 }
 
+/**
+ * Rehydrates a cryptographically verified session user on fresh serverless instances
+ * when the user authenticated via Firebase or holds a valid signed JWT.
+ */
+function ensureUserFromVerifiedPayload(payload: SessionTokenPayload): AuthUser | undefined {
+  if (!payload.sub) return undefined;
+  const existing = getUserById(payload.sub);
+  if (existing) return existing;
+
+  if (!payload.email) return undefined;
+  const email = payload.email.toLowerCase();
+  const byEmail = db
+    .prepare(
+      `SELECT id, name, email, role, avatar_url, phone, campus, preferred_contact,
+              email_notifications, push_notifications, is_demo
+       FROM users WHERE email = ?`
+    )
+    .get(email) as unknown as AuthUser | undefined;
+  if (byEmail) return byEmail;
+
+  try {
+    const now = new Date().toISOString();
+    const safeRole = payload.role === 'admin' ? 'admin' : 'user';
+    db.prepare(
+      `INSERT OR IGNORE INTO users (id, name, email, password_hash, role, avatar_url, campus, is_demo, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
+    ).run(
+      payload.sub,
+      payload.name || email.split('@')[0] || 'RECLAIM Member',
+      email,
+      'firebase_managed_account',
+      safeRole,
+      payload.avatar_url || null,
+      payload.campus || "St. Mary's Rehabilitation University",
+      now
+    );
+    return getUserById(payload.sub);
+  } catch {
+    return undefined;
+  }
+}
+
 export function optionalAuth(req: AuthRequest, _res: Response, next: NextFunction): void {
   const token = extractToken(req);
   if (!token) {
@@ -71,11 +137,9 @@ export function optionalAuth(req: AuthRequest, _res: Response, next: NextFunctio
     return;
   }
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as { sub?: string };
-    if (payload.sub) {
-      const user = getUserById(payload.sub);
-      if (user) req.user = user;
-    }
+    const payload = jwt.verify(token, JWT_SECRET) as SessionTokenPayload;
+    const user = ensureUserFromVerifiedPayload(payload);
+    if (user) req.user = user;
   } catch {
     // Invalid token ignored in optionalAuth
   }
@@ -89,12 +153,12 @@ export function requireAuth(req: AuthRequest, res: Response, next: NextFunction)
     return;
   }
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as { sub?: string };
+    const payload = jwt.verify(token, JWT_SECRET) as SessionTokenPayload;
     if (!payload.sub) {
       res.status(401).json({ error: 'Invalid session' });
       return;
     }
-    const user = getUserById(payload.sub);
+    const user = ensureUserFromVerifiedPayload(payload);
     if (!user) {
       res.status(401).json({ error: 'Account no longer exists' });
       return;

@@ -16,7 +16,6 @@ import {
 import { Logo } from '@/components/ui/Logo';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/components/ui/Toast';
-import { api } from '@/lib/api';
 
 export type AuthMode = 'login' | 'register' | 'forgot';
 
@@ -60,11 +59,19 @@ export function SignIn1({ initialMode = 'login', onSuccess }: ModernSignInProps)
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [resetSent, setResetSent] = useState(false);
 
-  const { login, register } = useAuth();
+  const { user, login, register, loginWithGoogle, sendPasswordReset } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
+
+  React.useEffect(() => {
+    if (user) {
+      if (onSuccess) onSuccess();
+      else navigate('/dashboard', { replace: true });
+    }
+  }, [user, navigate, onSuccess]);
 
   const switchMode = (next: AuthMode) => {
     setError('');
@@ -119,11 +126,11 @@ export function SignIn1({ initialMode = 'login', onSuccess }: ModernSignInProps)
         if (onSuccess) onSuccess();
         else navigate('/dashboard');
       } else {
-        await api.post('/api/auth/forgot-password', { email: cleanEmail });
+        await sendPasswordReset(cleanEmail);
         setResetSent(true);
         toast({
-          title: 'Reset instructions sent',
-          description: 'Check your inbox for recovery instructions.',
+          title: 'Reset email sent',
+          description: 'Check your inbox for a password reset link.',
           tone: 'info',
         });
       }
@@ -134,12 +141,25 @@ export function SignIn1({ initialMode = 'login', onSuccess }: ModernSignInProps)
     }
   };
 
-  const handleGoogleSignIn = () => {
-    toast({
-      title: 'Email sign-in active',
-      description: 'Sign in or create an account with your campus email below — takes seconds.',
-      tone: 'info',
-    });
+  const handleGoogleSignIn = async () => {
+    setError('');
+    setGoogleSubmitting(true);
+    try {
+      const signedIn = await loginWithGoogle();
+      if (signedIn) {
+        toast({
+          title: 'Signed in with Google',
+          description: `Welcome, ${signedIn.name}. Your workspace is ready.`,
+          tone: 'success',
+        });
+        if (onSuccess) onSuccess();
+        else navigate('/dashboard');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google sign-in failed. Please try again.');
+    } finally {
+      setGoogleSubmitting(false);
+    }
   };
 
   const passwordStrength =
@@ -381,28 +401,33 @@ export function SignIn1({ initialMode = 'login', onSuccess }: ModernSignInProps)
 
                     <button
                       type="button"
+                      disabled={googleSubmitting || submitting}
                       onClick={handleGoogleSignIn}
-                      className="w-full flex items-center justify-center gap-2.5 bg-gradient-to-b from-[#23252A] to-[#1A1B20] border border-white/[0.09] rounded-full px-5 py-3 font-medium text-[#FAFAFA] shadow-md hover:brightness-115 hover:border-white/[0.18] hover:-translate-y-[1.5px] active:scale-[0.985] transition-all duration-200 text-[13.5px]"
+                      className="w-full flex items-center justify-center gap-2.5 bg-gradient-to-b from-[#23252A] to-[#1A1B20] border border-white/[0.09] rounded-full px-5 py-3 font-medium text-[#FAFAFA] shadow-md hover:brightness-115 hover:border-white/[0.18] hover:-translate-y-[1.5px] active:scale-[0.985] disabled:opacity-60 transition-all duration-200 text-[13.5px]"
                     >
-                      <svg className="w-4.5 h-4.5" viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          fill="#EA4335"
-                          d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.8-5.4 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.3 14.6 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M3.5 7.3l3.2 2.3C7.6 7.5 9.6 6 12 6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.3 14.6 2.4 12 2.4 8.3 2.4 5.1 4.5 3.5 7.3z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M12 21.6c2.5 0 4.6-.8 6.2-2.3l-2.9-2.4c-.8.6-1.9 1-3.3 1-2.5 0-4.6-1.7-5.4-4l-3.3 2.5C5 19.4 8.2 21.6 12 21.6z"
-                        />
-                        <path
-                          fill="#4285F4"
-                          d="M21.2 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.4c-.3 1.4-1.1 2.5-2.1 3.2l2.9 2.4c1.7-1.6 3-4.1 3-7.9z"
-                        />
-                      </svg>
-                      Continue with Google
+                      {googleSubmitting ? (
+                        <span className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                      ) : (
+                        <svg className="w-4.5 h-4.5" viewBox="0 0 24 24" aria-hidden="true">
+                          <path
+                            fill="#EA4335"
+                            d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.8-5.4 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.3 14.6 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M3.5 7.3l3.2 2.3C7.6 7.5 9.6 6 12 6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.3 14.6 2.4 12 2.4 8.3 2.4 5.1 4.5 3.5 7.3z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M12 21.6c2.5 0 4.6-.8 6.2-2.3l-2.9-2.4c-.8.6-1.9 1-3.3 1-2.5 0-4.6-1.7-5.4-4l-3.3 2.5C5 19.4 8.2 21.6 12 21.6z"
+                          />
+                          <path
+                            fill="#4285F4"
+                            d="M21.2 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.4c-.3 1.4-1.1 2.5-2.1 3.2l2.9 2.4c1.7-1.6 3-4.1 3-7.9z"
+                          />
+                        </svg>
+                      )}
+                      <span>{googleSubmitting ? 'Connecting to Google...' : 'Continue with Google'}</span>
                     </button>
                   </>
                 )}

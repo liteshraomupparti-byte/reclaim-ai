@@ -24,6 +24,157 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
+const firebaseExchangeSchema = z.object({
+  idToken: z.string().min(20, 'Valid authentication token is required'),
+  name: z.string().trim().max(100).optional(),
+  campus: z.string().trim().max(120).optional(),
+});
+
+interface VerifiedFirebaseAccount {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoUrl: string | null;
+  emailVerified: boolean;
+}
+
+/**
+ * Cryptographically verifies a Firebase Auth ID token directly via Google's
+ * Identity Toolkit `accounts:lookup` endpoint.
+ */
+async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseAccount | null> {
+  const apiKey = (
+    process.env.FIREBASE_WEB_API_KEY ||
+    process.env.VITE_FIREBASE_API_KEY ||
+    ''
+  ).trim();
+
+  if (!apiKey) return null;
+
+  try {
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+        signal: AbortSignal.timeout(10000),
+      }
+    );
+
+    if (!resp.ok) return null;
+
+    const data = (await resp.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        displayName?: string;
+        photoUrl?: string;
+        emailVerified?: boolean;
+      }>;
+    };
+
+    const acct = data.users?.[0];
+    if (!acct?.localId || !acct?.email) return null;
+
+    return {
+      uid: acct.localId,
+      email: acct.email.toLowerCase(),
+      displayName: acct.displayName || '',
+      photoUrl: acct.photoUrl || null,
+      emailVerified: Boolean(acct.emailVerified),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Exchange a verified Firebase ID Token (Email/Password or Google Sign-In) for a session
+router.post('/firebase', async (req, res) => {
+  const parsed = firebaseExchangeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid Firebase token' });
+    return;
+  }
+
+  const verified = await verifyFirebaseIdToken(parsed.data.idToken);
+  if (!verified) {
+    res.status(401).json({ error: 'Unable to verify Firebase authentication token. Please sign in again.' });
+    return;
+  }
+
+  const email = verified.email;
+  const resolvedName =
+    parsed.data.name?.trim() ||
+    verified.displayName.trim() ||
+    email.split('@')[0] ||
+    'RECLAIM Member';
+  const resolvedCampus = parsed.data.campus?.trim() || "St. Mary's Rehabilitation University";
+
+  let row = db
+    .prepare(
+      `SELECT id, name, email, role, avatar_url, phone, campus, preferred_contact,
+              email_notifications, push_notifications, is_demo
+       FROM users WHERE id = ? OR email = ?`
+    )
+    .get(verified.uid, email) as unknown as
+    | {
+        id: string;
+        name: string;
+        email: string;
+        role: string;
+        avatar_url: string | null;
+        phone: string;
+        campus: string;
+        preferred_contact: string;
+        email_notifications: number;
+        push_notifications: number;
+        is_demo: number;
+      }
+    | undefined;
+
+  if (!row) {
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO users (id, name, email, password_hash, role, avatar_url, campus, is_demo, created_at)
+       VALUES (?, ?, ?, 'firebase_managed_account', 'user', ?, ?, 0, ?)`
+    ).run(verified.uid, resolvedName, email, verified.photoUrl, resolvedCampus, now);
+
+    row = db
+      .prepare(
+        `SELECT id, name, email, role, avatar_url, phone, campus, preferred_contact,
+                email_notifications, push_notifications, is_demo
+         FROM users WHERE id = ?`
+      )
+      .get(verified.uid) as unknown as typeof row;
+
+    createAuditLog(verified.uid, resolvedName, 'firebase_user_registered', 'user', verified.uid, email);
+  } else {
+    const nextAvatar = verified.photoUrl || row.avatar_url;
+    const nextName = row.name && row.name !== email.split('@')[0] ? row.name : resolvedName;
+    if (nextAvatar !== row.avatar_url || nextName !== row.name) {
+      db.prepare('UPDATE users SET name = ?, avatar_url = ? WHERE id = ?').run(nextName, nextAvatar, row.id);
+      row = { ...row, name: nextName, avatar_url: nextAvatar };
+    }
+    createAuditLog(row.id, row.name, 'firebase_user_login', 'user', row.id, email);
+  }
+
+  if (!row) {
+    res.status(500).json({ error: 'Failed to create user session' });
+    return;
+  }
+
+  const token = signToken(row.id, row.role, {
+    email: row.email,
+    name: row.name,
+    campus: row.campus,
+    avatar_url: row.avatar_url,
+  });
+  setAuthCookie(req, res, token);
+
+  res.json({ user: row, token });
+});
+
 router.post('/register', (req, res) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -43,13 +194,14 @@ router.post('/register', (req, res) => {
   const id = `usr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const hash = bcrypt.hashSync(password, 10);
   const now = new Date().toISOString();
+  const userCampus = campus || "St. Mary's Rehabilitation University";
 
   db.prepare(
     `INSERT INTO users (id, name, email, password_hash, role, campus, is_demo, created_at)
      VALUES (?, ?, ?, ?, 'user', ?, 0, ?)`
-  ).run(id, name, email, hash, campus || "St. Mary's Rehabilitation University", now);
+  ).run(id, name, email, hash, userCampus, now);
 
-  const token = signToken(id, 'user');
+  const token = signToken(id, 'user', { email, name, campus: userCampus });
   setAuthCookie(req, res, token);
   createAuditLog(id, name, 'user_registered', 'user', id, email);
 
@@ -89,12 +241,17 @@ router.post('/login', (req, res) => {
       }
     | undefined;
 
-  if (!row || !bcrypt.compareSync(parsed.data.password, row.password_hash)) {
+  if (!row || !row.password_hash.startsWith('$2') || !bcrypt.compareSync(parsed.data.password, row.password_hash)) {
     res.status(401).json({ error: 'Incorrect email or password' });
     return;
   }
 
-  const token = signToken(row.id, row.role);
+  const token = signToken(row.id, row.role, {
+    email: row.email,
+    name: row.name,
+    campus: row.campus,
+    avatar_url: row.avatar_url,
+  });
   setAuthCookie(req, res, token);
   createAuditLog(row.id, row.name, 'user_login', 'user', row.id);
 
@@ -117,14 +274,26 @@ router.post('/demo-login', (req, res) => {
               email_notifications, push_notifications, is_demo
        FROM users WHERE email = ?`
     )
-    .get(email) as unknown as { id: string; role: string; name: string } | undefined;
+    .get(email) as unknown as {
+      id: string;
+      role: string;
+      name: string;
+      email: string;
+      campus: string;
+      avatar_url: string | null;
+    } | undefined;
 
   if (!row) {
     res.status(404).json({ error: 'Demo workspace unavailable' });
     return;
   }
 
-  const token = signToken(row.id, row.role);
+  const token = signToken(row.id, row.role, {
+    email: row.email,
+    name: row.name,
+    campus: row.campus,
+    avatar_url: row.avatar_url,
+  });
   setAuthCookie(req, res, token);
   createAuditLog(row.id, row.name, 'demo_session_started', 'user', row.id, persona);
   res.json({ user: row, token });

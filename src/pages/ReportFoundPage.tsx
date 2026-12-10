@@ -16,6 +16,7 @@ import { LocationPicker, type SelectedLocation } from '@/components/maps/Locatio
 import { useToast } from '@/components/ui/Toast';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
+import { syncReportToFirestore } from '@/lib/firestoreSync';
 import { CAMPUS_LANDMARKS } from '@/lib/googleMaps';
 import { CAMPUS_AREAS, CAMPUSES, CATEGORIES } from '@/lib/utils';
 
@@ -127,6 +128,24 @@ export default function ReportFoundPage() {
       files.forEach((f) => fd.append('images', f));
 
       const res = await api.post<{ report: { id: string }; matchesFound: number }>('/api/reports', fd);
+      syncReportToFirestore({
+        reportId: res.report.id,
+        type: 'found',
+        title: title.trim(),
+        category,
+        description: description.trim(),
+        brand: brand.trim(),
+        color: color.trim(),
+        distinguishingFeatures: features.trim(),
+        privateDetails: privateVault,
+        locationCampus: campus,
+        locationArea: pinnedLocation?.name || area,
+        locationDetail: locationDetail.trim(),
+        address: pinnedLocation?.address,
+        latitude: pinnedLocation?.lat,
+        longitude: pinnedLocation?.lng,
+        handoverAvailability: handoverAvailability.trim() || 'Available at campus reception desk',
+      });
       setSubmitted({ reportId: res.report.id, matchesFound: res.matchesFound });
       toast({ title: 'Found item registered', description: 'AI matching has been triggered.', tone: 'success' });
     } catch (err) {

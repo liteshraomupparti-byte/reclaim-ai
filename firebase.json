@@ -1,0 +1,24 @@
+{
+  "firestore": {
+    "database": "(default)",
+    "location": "asia-south1",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "RECLAIM AI",
+        "supportEmail": "chatgptaicodex@gmail.com",
+        "authorizedRedirectUris": [
+          "https://reclaim-ai-campus-2026.firebaseapp.com/__/auth/handler",
+          "https://reclaim-ai-sandy.vercel.app/__/auth/handler",
+          "https://reclaim-ai-liteshflowai-3560.vercel.app/__/auth/handler",
+          "http://localhost:5173",
+          "http://localhost:4000"
+        ]
+      }
+    }
+  }
+}

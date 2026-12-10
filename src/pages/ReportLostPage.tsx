@@ -16,6 +16,7 @@ import { LocationPicker, type SelectedLocation } from '@/components/maps/Locatio
 import { useToast } from '@/components/ui/Toast';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
+import { syncReportToFirestore } from '@/lib/firestoreSync';
 import { CAMPUS_LANDMARKS } from '@/lib/googleMaps';
 import { CAMPUS_AREAS, CAMPUSES, CATEGORIES } from '@/lib/utils';
 
@@ -174,6 +175,22 @@ export default function ReportLostPage() {
       files.forEach((f) => fd.append('images', f));
 
       const res = await api.post<{ report: { id: string }; matchesFound: number }>('/api/reports', fd);
+      syncReportToFirestore({
+        reportId: res.report.id,
+        type: 'lost',
+        title: title.trim(),
+        category,
+        description: description.trim(),
+        brand: brand.trim(),
+        color: color.trim(),
+        distinguishingFeatures: features.trim(),
+        locationCampus: campus,
+        locationArea: pinnedLocation?.name || area,
+        locationDetail: locationDetail.trim(),
+        address: pinnedLocation?.address,
+        latitude: pinnedLocation?.lat,
+        longitude: pinnedLocation?.lng,
+      });
       setSubmitted({ reportId: res.report.id, matchesFound: res.matchesFound });
       toast({ title: 'Your report is live', description: 'AI matching is actively scanning for matches.', tone: 'success' });
     } catch (err) {
