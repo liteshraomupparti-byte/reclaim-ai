@@ -1,0 +1,144 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-bg-main: #09090B;
+  --color-bg-secondary: #111114;
+  --color-bg-card: #151519;
+  --color-border-subtle: #27272A;
+  --color-text-primary: #FAFAFA;
+  --color-text-secondary: #A1A1AA;
+  --color-accent: #8B5CF6;
+  --color-success: #22C55E;
+  --color-warning: #F59E0B;
+  --color-error: #EF4444;
+}
+
+@layer base {
+  html {
+    background-color: #09090B;
+    color: #FAFAFA;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: #09090B;
+    color: #FAFAFA;
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    letter-spacing: -0.028em;
+  }
+
+  p {
+    font-family: var(--font-sans);
+  }
+
+  button, a, [role="button"] {
+    cursor: pointer;
+  }
+
+  * {
+    border-color: #27272A;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #09090B;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #27272A;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3F3F46;
+}
+
+/* Subtle dot-grid texture for hero & assistant canvas */
+.bg-subtle-grid {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Linear-inspired 3D hero perspective stage */
+.hero-perspective-stage {
+  perspective: 1800px;
+}
+
+.hero-tilted-frame {
+  transform: rotateX(11deg) rotateY(-5deg) rotateZ(1.5deg);
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.7s ease;
+  transform-style: preserve-3d;
+}
+
+.hero-tilted-frame:hover {
+  transform: rotateX(2deg) rotateY(0deg) rotateZ(0deg) translateY(-6px);
+}
+
+/* Luminous dark AI orb (inspired by sleek hardware assistant focal point) */
+.ai-orb-shell {
+  background:
+    radial-gradient(circle at 50% 18%, rgba(167, 139, 250, 0.75) 0%, rgba(139, 92, 246, 0.35) 20%, rgba(24, 24, 30, 0.96) 54%, #0B0B0F 100%);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.2),
+    inset 0 -14px 28px rgba(0, 0, 0, 0.85),
+    0 20px 60px -15px rgba(139, 92, 246, 0.35),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+@keyframes pulse-beam {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scaleX(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleX(1.04);
+  }
+}
+
+.animate-beam {
+  animation: pulse-beam 2.8s ease-in-out infinite;
+}
+
+@keyframes orb-breathe {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.03);
+    filter: brightness(1.12);
+  }
+}
+
+.animate-orb {
+  animation: orb-breathe 4.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-beam,
+  .animate-orb {
+    animation: none;
+  }
+  .hero-tilted-frame {
+    transform: none;
+  }
+}

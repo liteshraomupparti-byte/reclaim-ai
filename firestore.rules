@@ -1,0 +1,755 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model — RECLAIM AI (Lost & Found + Geolocation)
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (matches Firebase Auth UID)
+    // Fields:
+    //   - uid: string (optional, 1-128 chars, must equal userId, immutable)
+    //   - name: string (optional if displayName provided, 1-100 chars)
+    //   - displayName: string (optional if name provided, 1-100 chars)
+    //   - email: string (required, valid email, <= 254 chars) - PII
+    //   - role: string (optional, 'user' | 'admin'; non-admins may only set 'user', immutable for non-admins)
+    //   - avatarUrl: string | null (optional, valid http(s) URL, <= 2048 chars)
+    //   - photoURL: string | null (optional, valid http(s) URL, <= 2048 chars)
+    //   - phone: string (optional, <= 40 chars) - PII
+    //   - campus: string (optional, <= 120 chars)
+    //   - preferredContact: string (optional, 'in_app' | 'email' | 'phone')
+    //   - emailNotifications: bool (optional)
+    //   - pushNotifications: bool (optional)
+    //   - createdAt: timestamp (required, recent on create, immutable)
+    //   - updatedAt: timestamp (optional, recent on update)
+    //
+    // Collection: reports
+    // Document ID: {reportId} (auto-generated or app-generated ID)
+    // Security Note: NEVER allowed to contain `privateDetails` or `private_details`.
+    //                All private verification secrets MUST live in `privateVault`.
+    // Fields:
+    //   - userId: string (required, 1-128 chars, must equal request.auth.uid on create, immutable)
+    //   - type: string (required, 'lost' | 'found', immutable)
+    //   - title: string (required, 2-140 chars)
+    //   - category: string (required, 2-60 chars)
+    //   - description: string (required, 1-2000 chars)
+    //   - locationName: string (required, 1-160 chars)
+    //   - address: string (required, 0-300 chars)
+    //   - latitude: number (required, -90 <= latitude <= 90)
+    //   - longitude: number (required, -180 <= longitude <= 180)
+    //   - geohash: string (required, 5-12 chars, base32 geohash alphabet)
+    //   - timestamp: timestamp (required, recent on create, immutable)
+    //   - status: string (required, enum: 'reported' | 'open' | 'active' | 'match_found' |
+    //             'verification_pending' | 'ownership_verified' | 'handover_scheduled' |
+    //             'recovered' | 'closed')
+    //   - isPublic: bool (required)
+    //   - brand: string (optional, 0-80 chars)
+    //   - color: string (optional, 0-50 chars)
+    //   - distinguishingFeatures: string (optional, 0-500 chars)
+    //   - locationCampus: string (optional, 0-120 chars)
+    //   - locationArea: string (optional, 0-120 chars)
+    //   - locationDetail: string (optional, 0-240 chars)
+    //   - placeId: string (optional, 0-200 chars, Google Maps Place ID)
+    //   - eventDate: timestamp | string (optional, string <= 64 chars)
+    //   - handoverAvailability: string (optional, 0-240 chars)
+    //   - currentItemStatus: string (optional, 0-60 chars)
+    //   - hasPrivateVerification: bool (optional)
+    //   - imageUrls: list<string> (optional, max 5 valid http(s) URLs, each <= 2048 chars)
+    //   - aiTags: list<string> (optional, max 10 strings, each 1-40 chars)
+    //   - aiSummary: string (optional, 0-500 chars)
+    //   - updatedAt: timestamp (optional, recent on update)
+    //
+    // Subcollection: reports/{reportId}/privateVault
+    // Document ID: {docId}
+    // Security Note: Strictly readable and writable ONLY by the parent report's owner.
+    // Fields:
+    //   - privateDetails: string (required, 1-2000 chars)
+    //   - verificationQuestions: list<string> (optional, max 5 strings, each 1-300 chars)
+    //   - secretMarkers: list<string> (optional, max 5 strings, each 1-200 chars)
+    //   - serialNumber: string (optional, 0-120 chars)
+    //   - contactNotes: string (optional, 0-500 chars)
+    //   - ownerId: string (optional, must equal request.auth.uid, immutable)
+    //   - createdAt: timestamp (required, recent on create, immutable)
+    //   - updatedAt: timestamp (optional, recent on update)
+    //
+    // Collection: matches
+    // Document ID: {matchId}
+    // Security Note: Backend-only writes via Firebase Admin SDK (`allow write: if false`).
+    // Fields:
+    //   - lostReportId: string
+    //   - foundReportId: string
+    //   - lostOwnerId: string (authorized reader)
+    //   - foundOwnerId: string (authorized reader)
+    //   - overallScore, imageScore, descriptionScore, locationScore, timeScore, categoryScore: number
+    //   - summaryReason: string
+    //   - status: string
+    //   - createdAt, updatedAt: timestamp
+    //
+    // Collection: recoveryCases
+    // Document ID: {caseId}
+    // Security Note: Created and deleted only by backend Admin SDK.
+    //                Readable and updatable (coordination fields only) by ownerId or finderId.
+    // Fields:
+    //   - matchId: string (immutable)
+    //   - verificationId: string (optional, immutable)
+    //   - lostReportId: string (immutable)
+    //   - foundReportId: string (immutable)
+    //   - ownerId: string (immutable, authorized participant)
+    //   - finderId: string (immutable, authorized participant)
+    //   - createdAt: timestamp (immutable)
+    //   - status: string ('ownership_verified' | 'handover_scheduled' | 'recovered' | 'disputed' | 'cancelled')
+    //   - handoverLocation: string (coordination, 0-200 chars)
+    //   - handoverTime: string (coordination, 0-120 chars)
+    //   - handoverNotes: string (coordination, 0-500 chars)
+    //   - handoverLat: number (optional coordination, -90..90)
+    //   - handoverLng: number (optional coordination, -180..180)
+    //   - ownerConfirmed: bool (coordination, modifiable ONLY by ownerId)
+    //   - finderConfirmed: bool (coordination, modifiable ONLY by finderId)
+    //   - messages: list<map> (optional coordination, append-only, max 100 entries)
+    //   - timeline: list<map> (optional coordination, append-only, max 50 entries)
+    //   - updatedAt: timestamp (coordination, recent on update)
+    //
+    // Collection: campusLocations
+    // Document ID: {locationId} (auto-generated or slug ID)
+    // Security Note: Non-PII campus landmarks/buildings. Readable by any authenticated user.
+    //                Creatable and updatable ONLY by users with custom claims
+    //                `campusEditor == true` or `admin == true`. Deletes disabled.
+    // Fields:
+    //   - name: string (required, 2-120 chars)
+    //   - category: string (required, 2-60 chars)
+    //   - description: string (required, 0-500 chars)
+    //   - address: string (required, 0-300 chars)
+    //   - latitude: number (required, -90 <= latitude <= 90)
+    //   - longitude: number (required, -180 <= longitude <= 180)
+    //   - geohash: string (required, 5-12 chars, base32 geohash alphabet)
+    //   - updatedAt: timestamp (required, recent on create and update)
+    //   - createdBy: string (required, 1-128 chars, must equal request.auth.uid on create, immutable)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated Firebase Auth user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Alias for signed-in authentication check
+    function isSignedIn() {
+      return isAuthenticated();
+    }
+
+    // Check if the authenticated user holds a trusted admin custom claim
+    function isAdmin() {
+      return isAuthenticated() &&
+             (request.auth.token.admin == true || request.auth.token.role == 'admin');
+    }
+
+    // Check if the authenticated user holds a trusted campusEditor or admin custom claim
+    function isCampusEditor() {
+      return isSignedIn() &&
+             (request.auth.token.campusEditor == true || request.auth.token.admin == true);
+    }
+
+    // Check if authenticated user owns a user-scoped document
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if authenticated user owns a document by its `uid` field
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    // Check if authenticated user owns a report document by its `userId` field
+    function isReportOwner(data) {
+      return isAuthenticated() && request.auth.uid == data.userId;
+    }
+
+    // Verify optional `uid` field matches caller on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    // Verify optional `uid` field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist on the incoming document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate the incoming document contains only whitelisted fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields were not added, removed, or modified
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length on a required field of request.resource.data
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+             request.resource.data[field].size() >= minLen &&
+             request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validate an optional string field on a data map
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    // Validate an individual string element within a list
+    function isValidStringItem(item, minLen, maxLen) {
+      return item is string && item.size() >= minLen && item.size() <= maxLen;
+    }
+
+    // Validate HTTP/HTTPS URL format and bounded length
+    function isValidUrl(url) {
+      return url is string &&
+             url.size() >= 8 &&
+             url.size() <= 2048 &&
+             (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // Validate optional URL field (allows null for Firebase Auth profile compatibility)
+    function isValidOptionalNullableUrl(data, field) {
+      return !(field in data) || data[field] == null || isValidUrl(data[field]);
+    }
+
+    // Validate email format and RFC-bounded length
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 5 &&
+             email.size() <= 254 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate ISO 8601 date string format (format only; prefer `timestamp` type)
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+             dateStr.size() >= 19 &&
+             dateStr.size() <= 64 &&
+             dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    }
+
+    // Validate a list and enforce maximum size
+    function isValidList(list, maxSize) {
+      return list is list && list.size() <= maxSize;
+    }
+
+    // Validate a map contains only allowed keys
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    // Validate that a timestamp is recent (within last 5 minutes, not in the future)
+    function isRecent(time) {
+      return time is timestamp &&
+             time > request.time - duration.value(5, 'm') &&
+             time <= request.time;
+    }
+
+    // Validate WGS-84 latitude (-90 to 90 inclusive; also rejects NaN/Infinity)
+    function isValidLatitude(lat) {
+      return lat is number && lat >= -90 && lat <= 90;
+    }
+
+    // Validate WGS-84 longitude (-180 to 180 inclusive; also rejects NaN/Infinity)
+    function isValidLongitude(lng) {
+      return lng is number && lng >= -180 && lng <= 180;
+    }
+
+    // Validate standard base32 geohash (5 to 12 characters, excludes a, i, l, o)
+    function isValidGeohash(hash) {
+      return hash is string &&
+             hash.size() >= 5 &&
+             hash.size() <= 12 &&
+             hash.matches("^[0-9b-hjkmnp-z]{5,12}$");
+    }
+
+    // Deep inspection for report image URL lists (max 5 valid URLs)
+    function isValidImageUrlList(urls) {
+      return isValidList(urls, 5) &&
+             (urls.size() < 1 || isValidUrl(urls[0])) &&
+             (urls.size() < 2 || isValidUrl(urls[1])) &&
+             (urls.size() < 3 || isValidUrl(urls[2])) &&
+             (urls.size() < 4 || isValidUrl(urls[3])) &&
+             (urls.size() < 5 || isValidUrl(urls[4]));
+    }
+
+    // Deep inspection for AI tag lists (max 10 tags, each 1-40 chars)
+    function isValidTagList(tags) {
+      return isValidList(tags, 10) &&
+             (tags.size() < 1 || isValidStringItem(tags[0], 1, 40)) &&
+             (tags.size() < 2 || isValidStringItem(tags[1], 1, 40)) &&
+             (tags.size() < 3 || isValidStringItem(tags[2], 1, 40)) &&
+             (tags.size() < 4 || isValidStringItem(tags[3], 1, 40)) &&
+             (tags.size() < 5 || isValidStringItem(tags[4], 1, 40)) &&
+             (tags.size() < 6 || isValidStringItem(tags[5], 1, 40)) &&
+             (tags.size() < 7 || isValidStringItem(tags[6], 1, 40)) &&
+             (tags.size() < 8 || isValidStringItem(tags[7], 1, 40)) &&
+             (tags.size() < 9 || isValidStringItem(tags[8], 1, 40)) &&
+             (tags.size() < 10 || isValidStringItem(tags[9], 1, 40));
+    }
+
+    // Deep inspection for private vault string arrays (max 5 items)
+    function isValidVaultStringList(items, maxItemLen) {
+      return isValidList(items, 5) &&
+             (items.size() < 1 || isValidStringItem(items[0], 1, maxItemLen)) &&
+             (items.size() < 2 || isValidStringItem(items[1], 1, maxItemLen)) &&
+             (items.size() < 3 || isValidStringItem(items[2], 1, maxItemLen)) &&
+             (items.size() < 4 || isValidStringItem(items[3], 1, maxItemLen)) &&
+             (items.size() < 5 || isValidStringItem(items[4], 1, maxItemLen));
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    // 1. User Profile Validator
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields([
+               'uid', 'name', 'displayName', 'email', 'role',
+               'avatarUrl', 'photoURL', 'phone', 'campus',
+               'preferredContact', 'emailNotifications', 'pushNotifications',
+               'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(['email', 'createdAt']) &&
+             (('name' in data) || ('displayName' in data)) &&
+             (!('uid' in data) || (data.uid is string && data.uid == userId && data.uid.size() >= 1 && data.uid.size() <= 128)) &&
+             isValidOptionalString(data, 'name', 1, 100) &&
+             isValidOptionalString(data, 'displayName', 1, 100) &&
+             isValidEmail(data.email) &&
+             (!('role' in data) || (data.role is string && data.role in ['user', 'admin'])) &&
+             isValidOptionalNullableUrl(data, 'avatarUrl') &&
+             isValidOptionalNullableUrl(data, 'photoURL') &&
+             isValidOptionalString(data, 'phone', 0, 40) &&
+             isValidOptionalString(data, 'campus', 0, 120) &&
+             (!('preferredContact' in data) || (data.preferredContact is string && data.preferredContact in ['in_app', 'email', 'phone'])) &&
+             (!('emailNotifications' in data) || data.emailNotifications is bool) &&
+             (!('pushNotifications' in data) || data.pushNotifications is bool) &&
+             data.createdAt is timestamp &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // 2. Public Lost & Found Report Validator
+    function isValidReportStatus(status) {
+      return status is string && status in [
+        'reported',
+        'open',
+        'active',
+        'match_found',
+        'verification_pending',
+        'ownership_verified',
+        'handover_scheduled',
+        'recovered',
+        'closed'
+      ];
+    }
+
+    function isValidReportCreateStatus(status) {
+      return status is string && status in ['reported', 'open', 'active'];
+    }
+
+    function isValidReportStatusTransition(prevStatus, nextStatus) {
+      return prevStatus == nextStatus ||
+             (prevStatus != 'recovered' && nextStatus == 'closed') ||
+             (prevStatus in ['reported', 'open', 'active'] &&
+              nextStatus in ['open', 'active', 'match_found', 'verification_pending', 'recovered']) ||
+             (prevStatus == 'match_found' &&
+              nextStatus in ['verification_pending', 'ownership_verified', 'recovered']) ||
+             (prevStatus == 'verification_pending' &&
+              nextStatus in ['ownership_verified', 'handover_scheduled', 'recovered']) ||
+             (prevStatus == 'ownership_verified' &&
+              nextStatus in ['handover_scheduled', 'recovered']) ||
+             (prevStatus == 'handover_scheduled' &&
+              nextStatus == 'recovered');
+    }
+
+    function isValidReport(data) {
+      return !('privateDetails' in data) &&
+             !('private_details' in data) &&
+             hasOnlyAllowedFields([
+               'userId', 'type', 'title', 'category', 'description',
+               'locationName', 'address', 'latitude', 'longitude', 'geohash',
+               'timestamp', 'status', 'isPublic',
+               'brand', 'color', 'distinguishingFeatures',
+               'locationCampus', 'locationArea', 'locationDetail', 'placeId',
+               'eventDate', 'handoverAvailability', 'currentItemStatus',
+               'hasPrivateVerification', 'imageUrls', 'aiTags', 'aiSummary',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'userId', 'type', 'title', 'category', 'description',
+               'locationName', 'address', 'latitude', 'longitude', 'geohash',
+               'timestamp', 'status', 'isPublic'
+             ]) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.type is string && data.type in ['lost', 'found'] &&
+             validStringLength('title', 2, 140) &&
+             validStringLength('category', 2, 60) &&
+             validStringLength('description', 1, 2000) &&
+             validStringLength('locationName', 1, 160) &&
+             validStringLength('address', 0, 300) &&
+             isValidLatitude(data.latitude) &&
+             isValidLongitude(data.longitude) &&
+             isValidGeohash(data.geohash) &&
+             data.timestamp is timestamp &&
+             isValidReportStatus(data.status) &&
+             data.isPublic is bool &&
+             isValidOptionalString(data, 'brand', 0, 80) &&
+             isValidOptionalString(data, 'color', 0, 50) &&
+             isValidOptionalString(data, 'distinguishingFeatures', 0, 500) &&
+             isValidOptionalString(data, 'locationCampus', 0, 120) &&
+             isValidOptionalString(data, 'locationArea', 0, 120) &&
+             isValidOptionalString(data, 'locationDetail', 0, 240) &&
+             isValidOptionalString(data, 'placeId', 0, 200) &&
+             (!('eventDate' in data) || data.eventDate is timestamp || isValidDateString(data.eventDate)) &&
+             isValidOptionalString(data, 'handoverAvailability', 0, 240) &&
+             isValidOptionalString(data, 'currentItemStatus', 0, 60) &&
+             (!('hasPrivateVerification' in data) || data.hasPrivateVerification is bool) &&
+             (!('imageUrls' in data) || isValidImageUrlList(data.imageUrls)) &&
+             (!('aiTags' in data) || isValidTagList(data.aiTags)) &&
+             isValidOptionalString(data, 'aiSummary', 0, 500) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // 3. Private Vault Ownership & Document Validator
+    function isParentReportOwner(reportId) {
+      let parentPath = /databases/$(database)/documents/reports/$(reportId);
+      return isAuthenticated() &&
+             exists(parentPath) &&
+             get(parentPath).data.userId == request.auth.uid;
+    }
+
+    // Supports both standalone vault creation and atomic writeBatch with parent report
+    function isParentReportOwnerOnCreate(reportId) {
+      let parentPath = /databases/$(database)/documents/reports/$(reportId);
+      return isAuthenticated() && (
+        (exists(parentPath) && get(parentPath).data.userId == request.auth.uid) ||
+        (existsAfter(parentPath) && getAfter(parentPath).data.userId == request.auth.uid)
+      );
+    }
+
+    function isValidPrivateVault(data) {
+      return hasOnlyAllowedFields([
+               'privateDetails', 'verificationQuestions', 'secretMarkers',
+               'serialNumber', 'contactNotes', 'ownerId', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(['privateDetails', 'createdAt']) &&
+             validStringLength('privateDetails', 1, 2000) &&
+             (!('verificationQuestions' in data) || isValidVaultStringList(data.verificationQuestions, 300)) &&
+             (!('secretMarkers' in data) || isValidVaultStringList(data.secretMarkers, 200)) &&
+             isValidOptionalString(data, 'serialNumber', 0, 120) &&
+             isValidOptionalString(data, 'contactNotes', 0, 500) &&
+             (!('ownerId' in data) || (data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128)) &&
+             data.createdAt is timestamp &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // 4. Recovery Case Participant & Coordination Validators
+    function isRecoveryParticipant(data) {
+      return isAuthenticated() &&
+             (data.ownerId == request.auth.uid || data.finderId == request.auth.uid);
+    }
+
+    function isValidRecoveryStatus(status) {
+      return status is string && status in [
+        'ownership_verified',
+        'handover_scheduled',
+        'recovered',
+        'disputed',
+        'cancelled'
+      ];
+    }
+
+    function isValidRecoveryMessage(msg) {
+      return isValidMap(msg, ['id', 'senderId', 'senderName', 'text', 'timestamp']) &&
+             msg.keys().hasAll(['id', 'senderId', 'senderName', 'text', 'timestamp']) &&
+             isValidStringItem(msg.id, 1, 64) &&
+             msg.senderId is string && msg.senderId == request.auth.uid &&
+             isValidStringItem(msg.senderName, 1, 100) &&
+             isValidStringItem(msg.text, 1, 1000) &&
+             (msg.timestamp is timestamp || isValidDateString(msg.timestamp));
+    }
+
+    function isValidRecoveryTimelineEntry(entry) {
+      return isValidMap(entry, ['status', 'label', 'timestamp', 'actor']) &&
+             entry.keys().hasAll(['status', 'label', 'timestamp', 'actor']) &&
+             isValidRecoveryStatus(entry.status) &&
+             isValidStringItem(entry.label, 1, 300) &&
+             (entry.timestamp is timestamp || isValidDateString(entry.timestamp)) &&
+             isValidStringItem(entry.actor, 1, 100);
+    }
+
+    // Validates the newly appended message without mutating prior messages
+    function isValidAppendedMessage(newMsgs) {
+      return isValidList(newMsgs, 100) &&
+             newMsgs.size() >= 1 &&
+             isValidRecoveryMessage(newMsgs[newMsgs.size() - 1]) &&
+             (
+               (!('messages' in resource.data) && newMsgs.size() == 1) ||
+               (resource.data.messages is list &&
+                newMsgs.size() == resource.data.messages.size() + 1 &&
+                (resource.data.messages.size() == 0 ||
+                 newMsgs[0:resource.data.messages.size()] == resource.data.messages))
+             );
+    }
+
+    // Ensures `messages` is append-only (existing entries unmodified) and validates the new message
+    function isValidMessagesUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return !affected.hasAny(['messages']) ||
+             ('messages' in request.resource.data &&
+              isValidAppendedMessage(request.resource.data.messages));
+    }
+
+    // Validates the newly appended timeline entry without mutating prior entries
+    function isValidAppendedTimeline(newTimeline) {
+      return isValidList(newTimeline, 50) &&
+             newTimeline.size() >= 1 &&
+             isValidRecoveryTimelineEntry(newTimeline[newTimeline.size() - 1]) &&
+             (
+               (!('timeline' in resource.data) && newTimeline.size() == 1) ||
+               (resource.data.timeline is list &&
+                newTimeline.size() == resource.data.timeline.size() + 1 &&
+                (resource.data.timeline.size() == 0 ||
+                 newTimeline[0:resource.data.timeline.size()] == resource.data.timeline))
+             );
+    }
+
+    // Ensures `timeline` is append-only (existing entries unmodified) and validates the new entry
+    function isValidTimelineUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return !affected.hasAny(['timeline']) ||
+             ('timeline' in request.resource.data &&
+              isValidAppendedTimeline(request.resource.data.timeline));
+    }
+
+    function isValidRecoveryStatusTransition(prevData, nextData) {
+      let prev = prevData.status;
+      let next = nextData.status;
+      return !(prev in ['recovered', 'cancelled']) && (
+        prev == next ||
+        (prev == 'ownership_verified' && next == 'handover_scheduled' &&
+         nextData.handoverLocation.size() >= 2 && nextData.handoverTime.size() >= 2) ||
+        (prev in ['ownership_verified', 'handover_scheduled'] &&
+         next == 'recovered' &&
+         nextData.ownerConfirmed == true &&
+         nextData.finderConfirmed == true) ||
+        (prev in ['ownership_verified', 'handover_scheduled'] &&
+         next in ['disputed', 'cancelled'])
+      );
+    }
+
+    // Role-bound dual confirmation: owner can only toggle ownerConfirmed, finder only finderConfirmed
+    function isValidConfirmationUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let ownerCheck = !affected.hasAny(['ownerConfirmed']) ||
+                       (request.auth.uid == resource.data.ownerId &&
+                        request.resource.data.ownerConfirmed is bool);
+      let finderCheck = !affected.hasAny(['finderConfirmed']) ||
+                        (request.auth.uid == resource.data.finderId &&
+                         request.resource.data.finderConfirmed is bool);
+      return ownerCheck && finderCheck;
+    }
+
+    function isValidRecoveryCase(data) {
+      return hasOnlyAllowedFields([
+               'matchId', 'verificationId', 'lostReportId', 'foundReportId',
+               'ownerId', 'finderId', 'createdAt',
+               'status', 'handoverLocation', 'handoverTime', 'handoverNotes',
+               'handoverLat', 'handoverLng',
+               'ownerConfirmed', 'finderConfirmed',
+               'messages', 'timeline', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'matchId', 'lostReportId', 'foundReportId',
+               'ownerId', 'finderId', 'status',
+               'handoverLocation', 'handoverTime', 'handoverNotes',
+               'ownerConfirmed', 'finderConfirmed', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidRecoveryStatus(data.status) &&
+             validStringLength('handoverLocation', 0, 200) &&
+             validStringLength('handoverTime', 0, 120) &&
+             validStringLength('handoverNotes', 0, 500) &&
+             (!('handoverLat' in data) || isValidLatitude(data.handoverLat)) &&
+             (!('handoverLng' in data) || isValidLongitude(data.handoverLng)) &&
+             data.ownerConfirmed is bool &&
+             data.finderConfirmed is bool &&
+             (!('messages' in data) || isValidList(data.messages, 100)) &&
+             (!('timeline' in data) || isValidList(data.timeline, 50)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidRecoveryCoordinationUpdate() {
+      let allowedCoordinationFields = [
+        'handoverLocation', 'handoverTime', 'handoverNotes',
+        'handoverLat', 'handoverLng',
+        'status', 'ownerConfirmed', 'finderConfirmed',
+        'messages', 'timeline', 'updatedAt'
+      ];
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowedCoordinationFields) &&
+             areImmutableFieldsUnchanged([
+               'matchId', 'verificationId', 'lostReportId', 'foundReportId',
+               'ownerId', 'finderId', 'createdAt'
+             ]) &&
+             isValidRecoveryCase(request.resource.data) &&
+             isValidConfirmationUpdate() &&
+             isValidRecoveryStatusTransition(resource.data, request.resource.data) &&
+             isValidMessagesUpdate() &&
+             isValidTimelineUpdate() &&
+             isRecent(request.resource.data.updatedAt);
+    }
+
+    // 5. Campus Location Validator
+    function isValidCampusLocation(data) {
+      return hasOnlyAllowedFields([
+               'name', 'category', 'description', 'address',
+               'latitude', 'longitude', 'geohash', 'updatedAt', 'createdBy'
+             ]) &&
+             hasRequiredFields([
+               'name', 'category', 'description', 'address',
+               'latitude', 'longitude', 'geohash', 'updatedAt', 'createdBy'
+             ]) &&
+             validStringLength('name', 2, 120) &&
+             validStringLength('category', 2, 60) &&
+             validStringLength('description', 0, 500) &&
+             validStringLength('address', 0, 300) &&
+             isValidLatitude(data.latitude) &&
+             isValidLongitude(data.longitude) &&
+             isValidGeohash(data.geohash) &&
+             data.updatedAt is timestamp &&
+             validStringLength('createdBy', 1, 128);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. User Profiles (Strict PII Isolation — Owner-Only Access)
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       uidUnchanged() &&
+                       isValidUser(request.resource.data, userId) &&
+                       isRecent(request.resource.data.createdAt) &&
+                       (!('role' in request.resource.data) ||
+                        request.resource.data.role == 'user' ||
+                        isAdmin());
+
+      allow update: if isOwner(userId) &&
+                       uidNotModified() &&
+                       areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+                       isValidUser(request.resource.data, userId) &&
+                       (!('updatedAt' in request.resource.data) || isRecent(request.resource.data.updatedAt)) &&
+                       (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role']) ||
+                        (!('role' in resource.data) && request.resource.data.role == 'user') ||
+                        isAdmin());
+
+      allow delete: if isOwner(userId);
+    }
+
+    // 2. Public Lost & Found Reports (with WGS-84 + Geohash Validation)
+    match /reports/{reportId} {
+      // Authenticated users may read public reports; owners may also read their own non-public reports
+      allow read: if isAuthenticated() &&
+                     (resource.data.isPublic == true || resource.data.userId == request.auth.uid);
+
+      // Only the authenticated owner may create a report with valid coordinates, geohash, and no privateDetails
+      allow create: if isAuthenticated() &&
+                       request.resource.data.userId == request.auth.uid &&
+                       isValidReport(request.resource.data) &&
+                       isValidReportCreateStatus(request.resource.data.status) &&
+                       isRecent(request.resource.data.timestamp);
+
+      // Only the report owner may update; full schema & coordinate validation enforced on every update
+      allow update: if isReportOwner(resource.data) &&
+                       areImmutableFieldsUnchanged(['userId', 'type', 'timestamp']) &&
+                       isValidReport(request.resource.data) &&
+                       isValidReportStatusTransition(resource.data.status, request.resource.data.status) &&
+                       (!('updatedAt' in request.resource.data) || isRecent(request.resource.data.updatedAt));
+
+      // Only the report owner may delete their own report
+      allow delete: if isReportOwner(resource.data);
+
+      // 3. Private Verification Vault Subcollection (Strictly Parent Owner Only)
+      match /privateVault/{docId} {
+        allow read: if isParentReportOwner(reportId);
+
+        allow create: if isParentReportOwnerOnCreate(reportId) &&
+                         isValidPrivateVault(request.resource.data) &&
+                         isRecent(request.resource.data.createdAt);
+
+        allow update: if isParentReportOwner(reportId) &&
+                         areImmutableFieldsUnchanged(['ownerId', 'createdAt']) &&
+                         isValidPrivateVault(request.resource.data) &&
+                         (!('updatedAt' in request.resource.data) || isRecent(request.resource.data.updatedAt));
+
+        allow delete: if isParentReportOwner(reportId);
+      }
+    }
+
+    // 4. AI Matches (Readable by Lost or Found Owner Only; Backend Admin SDK Writes Only)
+    match /matches/{matchId} {
+      allow read: if isAuthenticated() &&
+                     (resource.data.lostOwnerId == request.auth.uid ||
+                      resource.data.foundOwnerId == request.auth.uid);
+
+      allow write: if false;
+    }
+
+    // 5. Recovery Cases (Participant-Only Read & Coordination Field Updates)
+    match /recoveryCases/{caseId} {
+      allow read: if isRecoveryParticipant(resource.data);
+
+      // Created and deleted exclusively by backend services via Admin SDK
+      allow create: if false;
+      allow delete: if false;
+
+      // Owner or Finder may update coordination fields only, with strict role-bound confirmation
+      allow update: if isRecoveryParticipant(resource.data) &&
+                       isValidRecoveryCoordinationUpdate();
+    }
+
+    // 6. Campus Locations (Authenticated Read; CampusEditor/Admin Create & Update; Deletes Disabled)
+    match /campusLocations/{locationId} {
+      allow read: if isSignedIn();
+
+      allow create: if isCampusEditor() &&
+                       request.resource.data.createdBy == request.auth.uid &&
+                       isValidCampusLocation(request.resource.data) &&
+                       isRecent(request.resource.data.updatedAt);
+
+      allow update: if isCampusEditor() &&
+                       areImmutableFieldsUnchanged(['createdBy']) &&
+                       isValidCampusLocation(request.resource.data) &&
+                       isRecent(request.resource.data.updatedAt);
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // Default Deny — Explicitly block all other paths
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
