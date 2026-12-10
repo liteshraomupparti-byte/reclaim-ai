@@ -203,11 +203,26 @@ function colorSimilarity(c1: string, c2: string): number {
 }
 
 export function resolveCampusCoordinates(campus: string, area: string): { lat: number; lng: number } {
-  const needle = `${campus} ${area}`.toLowerCase();
+  const areaNeedle = (area || '').trim().toLowerCase();
+  if (areaNeedle) {
+    // Match specific building/area first so generic campus name does not overshadow it
+    for (let i = CAMPUS_ZONES.length - 1; i >= 0; i--) {
+      const zone = CAMPUS_ZONES[i];
+      if (
+        areaNeedle.includes(zone.name.toLowerCase()) ||
+        zone.name.toLowerCase().includes(areaNeedle) ||
+        zone.aliases.some((alias) => areaNeedle.includes(alias))
+      ) {
+        return { lat: zone.lat, lng: zone.lng };
+      }
+    }
+  }
+
+  const fullNeedle = `${campus} ${area}`.toLowerCase();
   for (const zone of CAMPUS_ZONES) {
     if (
-      needle.includes(zone.name.toLowerCase()) ||
-      zone.aliases.some((alias) => needle.includes(alias))
+      fullNeedle.includes(zone.name.toLowerCase()) ||
+      zone.aliases.some((alias) => fullNeedle.includes(alias))
     ) {
       return { lat: zone.lat, lng: zone.lng };
     }

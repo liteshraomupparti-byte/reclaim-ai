@@ -87,7 +87,7 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
   res.status(400).json({ error: err.message || 'Something went wrong. Please try again.' });
 });
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && !process.env.RECLAIM_TEST_MODE) {
   app.listen(PORT, '127.0.0.1', () => {
     console.log(`RECLAIM AI server listening on http://127.0.0.1:${PORT}`);
   });

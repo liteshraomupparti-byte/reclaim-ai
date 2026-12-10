@@ -118,7 +118,7 @@ export function AppShell({ children, title }: { children: React.ReactNode; title
       </div>
 
       {/* Primary Sidebar Navigation */}
-      <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
+      <nav aria-label="Primary navigation" className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           return (
@@ -191,6 +191,12 @@ export function AppShell({ children, title }: { children: React.ReactNode; title
 
   return (
     <div className="min-h-screen bg-[#09090B] text-[#FAFAFA] flex">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[120] focus:px-4 focus:py-2 focus:rounded-xl focus:bg-violet-600 focus:text-white focus:text-sm focus:font-medium focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-[248px] shrink-0 sticky top-0 h-screen">{SidebarContent}</aside>
 
@@ -261,7 +267,7 @@ export function AppShell({ children, title }: { children: React.ReactNode; title
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-7 lg:p-8 max-w-[1260px] w-full mx-auto">
+        <main id="main-content" tabIndex={-1} className="flex-1 p-4 sm:p-7 lg:p-8 max-w-[1260px] w-full mx-auto focus:outline-none">
           {children}
         </main>
       </div>
@@ -278,6 +284,9 @@ export function AppShell({ children, title }: { children: React.ReactNode; title
               className="fixed inset-0 bg-black/70 backdrop-blur-xs"
             />
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Quick command palette"
               initial={{ opacity: 0, scale: 0.96, y: -8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: -8 }}

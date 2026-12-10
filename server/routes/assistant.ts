@@ -59,6 +59,10 @@ router.post('/message', requireAuth, upload.single('image'), async (req: AuthReq
       res.status(400).json({ error: 'Please type a message or attach an image' });
       return;
     }
+    if (message.length > 2000) {
+      res.status(400).json({ error: 'Message must be 2000 characters or fewer' });
+      return;
+    }
 
     const now = new Date().toISOString();
     let convoId = conversationId;

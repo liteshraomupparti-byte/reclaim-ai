@@ -6,14 +6,16 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const dataDir = process.env.VERCEL
-  ? path.join('/tmp', 'reclaim-data')
-  : path.resolve(__dirname, '../data');
+const dbPath = process.env.RECLAIM_DB_PATH
+  ? path.resolve(process.env.RECLAIM_DB_PATH)
+  : path.join(
+      process.env.VERCEL ? path.join('/tmp', 'reclaim-data') : path.resolve(__dirname, '../data'),
+      'reclaim.db'
+    );
+const dataDir = path.dirname(dbPath);
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
-
-const dbPath = path.join(dataDir, 'reclaim.db');
 export const db = new DatabaseSync(dbPath);
 
 db.exec('PRAGMA journal_mode = WAL;');
@@ -29,7 +31,7 @@ export function initSchema(): void {
       role TEXT NOT NULL DEFAULT 'user',
       avatar_url TEXT,
       phone TEXT DEFAULT '',
-      campus TEXT DEFAULT 'North Innovation Campus',
+      campus TEXT DEFAULT 'St. Mary''s Rehabilitation University',
       preferred_contact TEXT DEFAULT 'in_app',
       email_notifications INTEGER NOT NULL DEFAULT 1,
       push_notifications INTEGER NOT NULL DEFAULT 1,

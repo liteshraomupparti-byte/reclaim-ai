@@ -682,7 +682,12 @@ export default function AssistantPage() {
           ) : (
             /* Active Conversation Stream */
             <>
-              <div className="relative z-10 flex-1 overflow-y-auto px-3.5 sm:px-7 py-5 sm:py-6 space-y-5 sm:space-y-6">
+              <div
+                role="log"
+                aria-live="polite"
+                aria-label="RECLAIM AI Assistant conversation"
+                className="relative z-10 flex-1 overflow-y-auto px-3.5 sm:px-7 py-5 sm:py-6 space-y-5 sm:space-y-6"
+              >
                 {messages.map((msg) => (
                   <div
                     key={msg.id}
